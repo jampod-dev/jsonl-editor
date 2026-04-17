@@ -1,0 +1,15 @@
+{
+  "name": "jsonl-editor",
+  "version": "1.0.0",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "A simple JSONL file editor",
+  "devDependencies": {
+    "electron": "^41.2.1"
+  }
+}
