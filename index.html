@@ -12,6 +12,14 @@
     #toolbar button:hover { background: #fff; }
     #file-name { color: #999; font-size: 13px; }
 
+    #tab-bar { display: flex; background: #111; border-bottom: 1px solid #333; overflow-x: auto; min-height: 0; }
+    #tab-bar:empty { display: none; }
+    .tab { padding: 6px 14px; font-size: 12px; color: #888; cursor: pointer; border-right: 1px solid #222; white-space: nowrap; display: flex; align-items: center; gap: 8px; user-select: none; }
+    .tab:hover { background: #1e1e1e; }
+    .tab.active { background: #1a1a1a; color: #e0e0e0; }
+    .tab .close { font-size: 14px; line-height: 1; color: #555; border-radius: 3px; width: 18px; height: 18px; display: flex; align-items: center; justify-content: center; }
+    .tab .close:hover { background: #333; color: #e0e0e0; }
+
     #main { display: flex; flex: 1; overflow: hidden; }
 
     #sidebar { width: 280px; min-width: 200px; background: #141414; border-right: 1px solid #333; overflow-y: auto; }
@@ -43,6 +51,7 @@
     <button id="open-btn">Open JSONL</button>
     <span id="file-name">No file loaded</span>
   </div>
+  <div id="tab-bar"></div>
   <div id="main">
     <div id="sidebar"></div>
     <div id="editor">
@@ -52,35 +61,88 @@
   <div id="status">Ready</div>
 
   <script>
-    let filePath = null;
-    let lines = [];       // raw JSON strings
-    let parsed = [];      // parsed objects
-    let selectedIndex = -1;
-    let dirty = false;
+    // Each tab: { filePath, lines, parsed, selectedIndex, dirty }
+    let tabs = [];
+    let activeTabIndex = -1;
 
     const sidebar = document.getElementById('sidebar');
     const editor = document.getElementById('editor');
     const fileNameEl = document.getElementById('file-name');
     const statusEl = document.getElementById('status');
+    const tabBar = document.getElementById('tab-bar');
+
+    function activeTab() { return activeTabIndex >= 0 ? tabs[activeTabIndex] : null; }
 
     document.getElementById('open-btn').addEventListener('click', async () => {
       const result = await window.api.openFile();
       if (!result) return;
-      filePath = result.filePath;
-      lines = result.lines;
-      parsed = lines.map(l => { try { return JSON.parse(l); } catch { return null; } });
-      fileNameEl.textContent = filePath.split('/').pop();
-      statusEl.textContent = `Loaded ${lines.length} lines from ${filePath}`;
-      selectedIndex = -1;
+
+      // Don't open the same file twice — just switch to it
+      const existing = tabs.findIndex(t => t.filePath === result.filePath);
+      if (existing >= 0) { switchTab(existing); return; }
+
+      const parsed = result.lines.map(l => { try { return JSON.parse(l); } catch { return null; } });
+      tabs.push({ filePath: result.filePath, lines: result.lines, parsed, selectedIndex: -1, dirty: false });
+      activeTabIndex = tabs.length - 1;
+      statusEl.textContent = `Loaded ${result.lines.length} lines from ${result.filePath}`;
+      renderAll();
+    });
+
+    function switchTab(index) {
+      activeTabIndex = index;
+      renderAll();
+    }
+
+    function closeTab(index) {
+      tabs.splice(index, 1);
+      if (tabs.length === 0) {
+        activeTabIndex = -1;
+      } else if (activeTabIndex >= tabs.length) {
+        activeTabIndex = tabs.length - 1;
+      } else if (activeTabIndex > index) {
+        activeTabIndex--;
+      } else if (activeTabIndex === index) {
+        activeTabIndex = Math.min(index, tabs.length - 1);
+      }
+      renderAll();
+    }
+
+    function renderAll() {
+      renderTabBar();
       renderSidebar();
       renderEditor();
-    });
+      const tab = activeTab();
+      fileNameEl.textContent = tab ? tab.filePath.split('/').pop() : 'No file loaded';
+    }
+
+    function renderTabBar() {
+      tabBar.innerHTML = '';
+      tabs.forEach((tab, i) => {
+        const div = document.createElement('div');
+        div.className = 'tab' + (i === activeTabIndex ? ' active' : '');
+
+        const name = document.createElement('span');
+        name.textContent = tab.filePath.split('/').pop();
+        name.addEventListener('click', () => switchTab(i));
+        div.appendChild(name);
+
+        const close = document.createElement('span');
+        close.className = 'close';
+        close.textContent = '\u00d7';
+        close.addEventListener('click', (e) => { e.stopPropagation(); closeTab(i); });
+        div.appendChild(close);
+
+        tabBar.appendChild(div);
+      });
+    }
 
     function renderSidebar() {
       sidebar.innerHTML = '';
-      parsed.forEach((obj, i) => {
+      const tab = activeTab();
+      if (!tab) return;
+      tab.parsed.forEach((obj, i) => {
         const div = document.createElement('div');
-        div.className = 'item' + (i === selectedIndex ? ' active' : '');
+        div.className = 'item' + (i === tab.selectedIndex ? ' active' : '');
         if (obj) {
           const firstKey = Object.keys(obj)[0];
           const label = firstKey ? String(obj[firstKey]) : `Line ${i + 1}`;
@@ -96,28 +158,28 @@
     }
 
     function selectLine(index) {
-      if (dirty && selectedIndex >= 0) {
-        // auto-collect edits from current before switching
-      }
-      selectedIndex = index;
-      dirty = false;
+      const tab = activeTab();
+      if (!tab) return;
+      tab.selectedIndex = index;
+      tab.dirty = false;
       renderSidebar();
       renderEditor();
     }
 
     function renderEditor() {
-      if (selectedIndex < 0 || !parsed[selectedIndex]) {
-        editor.innerHTML = '<div id="placeholder">Select a line from the sidebar</div>';
+      const tab = activeTab();
+      if (!tab || tab.selectedIndex < 0 || !tab.parsed[tab.selectedIndex]) {
+        editor.innerHTML = `<div id="placeholder">${tabs.length === 0 ? 'Open a JSONL file to get started' : 'Select a line from the sidebar'}</div>`;
         return;
       }
 
-      const obj = parsed[selectedIndex];
+      const obj = tab.parsed[tab.selectedIndex];
       const keys = Object.keys(obj);
       const firstKey = keys[0];
 
       let html = `
         <div id="editor-header">
-          <h3>Line ${selectedIndex + 1}: ${firstKey ? escapeHtml(String(obj[firstKey])) : ''}</h3>
+          <h3>Line ${tab.selectedIndex + 1}: ${firstKey ? escapeHtml(String(obj[firstKey])) : ''}</h3>
           <button id="save-btn" onclick="saveCurrent()">Save</button>
         </div>
         <div id="fields">
@@ -145,15 +207,16 @@
     }
 
     function markDirty() {
-      dirty = true;
+      const tab = activeTab();
+      if (tab) tab.dirty = true;
       const btn = document.getElementById('save-btn');
       if (btn) btn.classList.add('dirty');
     }
 
     async function saveCurrent() {
-      if (selectedIndex < 0) return;
-      const obj = parsed[selectedIndex];
-      const keys = Object.keys(obj);
+      const tab = activeTab();
+      if (!tab || tab.selectedIndex < 0) return;
+      const obj = tab.parsed[tab.selectedIndex];
       const textareas = document.querySelectorAll('#fields textarea');
       const newObj = {};
 
@@ -161,7 +224,6 @@
         const key = ta.dataset.key;
         const original = obj[key];
         let val = ta.value;
-        // Try to preserve the original type
         if (typeof original !== 'string') {
           try { val = JSON.parse(val); } catch {}
         }
@@ -170,23 +232,44 @@
 
       const newJson = JSON.stringify(newObj);
       try {
-        await window.api.saveLine(filePath, selectedIndex, newJson);
-        parsed[selectedIndex] = newObj;
-        lines[selectedIndex] = newJson;
-        dirty = false;
+        await window.api.saveLine(tab.filePath, tab.selectedIndex, newJson);
+        tab.parsed[tab.selectedIndex] = newObj;
+        tab.lines[tab.selectedIndex] = newJson;
+        tab.dirty = false;
         const btn = document.getElementById('save-btn');
         if (btn) btn.classList.remove('dirty');
-        statusEl.textContent = `Saved line ${selectedIndex + 1}`;
+        statusEl.textContent = `Saved line ${tab.selectedIndex + 1}`;
         renderSidebar();
       } catch (err) {
         statusEl.textContent = `Error saving: ${err.message}`;
       }
     }
 
+    // Drag-and-drop support
+    document.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); });
+    document.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      for (const file of e.dataTransfer.files) {
+        if (!file.name.endsWith('.jsonl')) continue;
+        const filePath = window.api.getPathForFile(file);
+        const existing = tabs.findIndex(t => t.filePath === filePath);
+        if (existing >= 0) { switchTab(existing); continue; }
+        const result = await window.api.openFilePath(filePath);
+        if (!result) continue;
+        const parsed = result.lines.map(l => { try { return JSON.parse(l); } catch { return null; } });
+        tabs.push({ filePath: result.filePath, lines: result.lines, parsed, selectedIndex: -1, dirty: false });
+        activeTabIndex = tabs.length - 1;
+        statusEl.textContent = `Loaded ${result.lines.length} lines from ${result.filePath}`;
+      }
+      renderAll();
+    });
+
     document.addEventListener('keydown', (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 's') {
         e.preventDefault();
-        if (dirty && selectedIndex >= 0) saveCurrent();
+        const tab = activeTab();
+        if (tab && tab.dirty && tab.selectedIndex >= 0) saveCurrent();
       }
     });
 

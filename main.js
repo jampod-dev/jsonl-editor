@@ -8,6 +8,7 @@ app.whenReady().then(() => {
   mainWindow = new BrowserWindow({
     width: 1200,
     height: 800,
+    icon: path.join(__dirname, 'icons', 'icons', 'png', '256x256.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
     },
@@ -24,6 +25,12 @@ ipcMain.handle('open-file', async () => {
   });
   if (result.canceled) return null;
   const filePath = result.filePaths[0];
+  const content = fs.readFileSync(filePath, 'utf-8');
+  const lines = content.split('\n').filter(l => l.trim() !== '');
+  return { filePath, lines };
+});
+
+ipcMain.handle('open-file-path', async (_event, filePath) => {
   const content = fs.readFileSync(filePath, 'utf-8');
   const lines = content.split('\n').filter(l => l.trim() !== '');
   return { filePath, lines };
